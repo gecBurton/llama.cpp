@@ -4981,6 +4981,11 @@ static int32_t mtmd_batch_encode_impl(mtmd_batch * batch) {
         }
     }
 
+    if (batch->ctx->proj_type_a() == PROJECTOR_TYPE_COHERE_ASR_V2 && std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr && batch->entries.size() != 1) {
+        LOG_ERR("%s: CTC word timestamps require exactly one audio chunk per batch, got %zu\n", __func__, batch->entries.size());
+        return 1;
+    }
+
     if (batch->entries.size() == 1) {
         return mtmd_encode_chunk_impl(batch->ctx, batch->entries.front(), batch->output);
     }
@@ -5050,7 +5055,7 @@ float * mtmd_batch_get_output_embd(mtmd_batch * batch, const mtmd_input_chunk * 
 
 mtmd_named_output mtmd_batch_get_output_named(const mtmd_batch * batch, const mtmd_input_chunk * chunk, const char * name) {
     mtmd_named_output result{};
-    if (batch->output_offset(chunk) < 0 || name == nullptr) {
+    if (name == nullptr || batch->entries.size() != 1 || batch->entries.front() != chunk || batch->output_offset(chunk) < 0) {
         return result;
     }
     const auto found = batch->output.named.find(name);

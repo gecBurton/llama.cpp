@@ -401,7 +401,8 @@ struct mtmd_named_output {
     int32_t n_frames_input;
 };
 
-// get a named auxiliary tensor from the batch, data is null if it was not produced
+// get a named auxiliary tensor from a single-chunk batch, data is null if it was not produced
+// returns an empty result for multi-chunk batches or a chunk other than the sole entry
 // n_frames_input is the audio spectrogram frame count when the model provides it
 MTMD_API struct mtmd_named_output mtmd_batch_get_output_named(const mtmd_batch * batch,
                                                               const mtmd_input_chunk * chunk,

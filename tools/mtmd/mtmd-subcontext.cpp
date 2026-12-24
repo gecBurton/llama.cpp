@@ -3284,6 +3284,10 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             LOG_ERR("%s: no output object for CTC logits\n", __func__);
             return false;
         }
+        if (imgs.entries.size() != 1) {
+            LOG_ERR("%s: CTC word timestamps require exactly one audio chunk, got %zu\n", __func__, imgs.entries.size());
+            return false;
+        }
         ggml_tensor * ctc_logits = ggml_graph_get_tensor(gf, "ctc_logits");
         if (ctc_logits == nullptr || ctc_logits->type != GGML_TYPE_F32 || !ggml_is_contiguous(ctc_logits)) {
             LOG_ERR("%s: CTC logits are unavailable or not contiguous F32\n", __func__);
