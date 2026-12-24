@@ -1,5 +1,7 @@
 #include "mtmd-timestamps.h"
 
+#include "llama.h"
+
 #include <nlohmann/json.hpp>
 
 #include "unicode/uchar.h"
@@ -204,6 +206,45 @@ static bool unicode_number(uint32_t value) {
     return category == U_DECIMAL_DIGIT_NUMBER || category == U_OTHER_NUMBER;
 }
 
+static bool unicode_letter(uint32_t value) {
+    switch (u_charType(static_cast<UChar32>(value))) {
+        case U_UPPERCASE_LETTER:
+        case U_LOWERCASE_LETTER:
+        case U_TITLECASE_LETTER:
+        case U_MODIFIER_LETTER:
+        case U_OTHER_LETTER:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool chinese_or_japanese_char(uint32_t value) {
+    return (value >= 0x4E00 && value <= 0x9FFF) ||
+            (value >= 0x3400 && value <= 0x4DBF) ||
+            (value >= 0x20000 && value <= 0x2A6DF) ||
+            (value >= 0x2A700 && value <= 0x2B73F) ||
+            (value >= 0x2B740 && value <= 0x2B81F) ||
+            (value >= 0x2B820 && value <= 0x2CEAF) ||
+            (value >= 0xF900 && value <= 0xFAFF) ||
+            (value >= 0x2F800 && value <= 0x2FA1F) ||
+            (value >= 0x3040 && value <= 0x30FF) ||
+            (value >= 0x31F0 && value <= 0x31FF) ||
+            (value >= 0xFF66 && value <= 0xFF9F);
+}
+
+static bool chinese_or_japanese_script(const std::string & text) {
+    size_t n_letter = 0;
+    size_t n_cjk = 0;
+    for (const uint32_t value : unicode_codepoints(utf16_from_utf8(text))) {
+        if (unicode_letter(value)) {
+            ++n_letter;
+            n_cjk += chinese_or_japanese_char(value);
+        }
+    }
+    return 2 * n_cjk > n_letter;
+}
+
 static bool unicode_discard(uint32_t value) {
     switch (u_charType(static_cast<UChar32>(value))) {
         case U_CONTROL_CHAR:
@@ -323,6 +364,81 @@ static std::string nfkc_casefold(const std::string & text) {
         throw std::runtime_error("failed to apply case folding");
     }
     return utf8_from_utf16(folded);
+}
+
+static std::vector<llama_token> decoder_tokenize(const llama_vocab * vocab, const std::string & text) {
+    if (text.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+        throw std::invalid_argument("transcript is too long to tokenize");
+    }
+    int32_t required = llama_tokenize(vocab, text.data(), static_cast<int32_t>(text.size()), nullptr, 0, false, false);
+    if (required == std::numeric_limits<int32_t>::min()) {
+        throw std::runtime_error("decoder tokenization overflow");
+    }
+    if (required == 0) {
+        return {};
+    }
+    if (required < 0) {
+        required = -required;
+    }
+    std::vector<llama_token> result(static_cast<size_t>(required));
+    const int32_t written = llama_tokenize(vocab, text.data(), static_cast<int32_t>(text.size()), result.data(), required, false, false);
+    if (written < 0 || written > required) {
+        throw std::runtime_error("decoder tokenization failed");
+    }
+    result.resize(static_cast<size_t>(written));
+    return result;
+}
+
+static std::string decoder_detokenize(const llama_vocab * vocab, const std::vector<llama_token> & tokens) {
+    if (tokens.empty()) {
+        return {};
+    }
+    int32_t required = llama_detokenize(vocab, tokens.data(), static_cast<int32_t>(tokens.size()), nullptr, 0, false, false);
+    if (required == std::numeric_limits<int32_t>::min()) {
+        throw std::runtime_error("decoder detokenization overflow");
+    }
+    if (required == 0) {
+        return {};
+    }
+    if (required < 0) {
+        required = -required;
+    }
+    std::string result(static_cast<size_t>(required), '\0');
+    const int32_t written = llama_detokenize(vocab, tokens.data(), static_cast<int32_t>(tokens.size()), result.data(), required, false, false);
+    if (written < 0 || written > required) {
+        throw std::runtime_error("decoder detokenization failed");
+    }
+    result.resize(static_cast<size_t>(written));
+    return result;
+}
+
+static void append_byte_pieces(const llama_vocab * vocab, std::vector<llama_token> & tokens, std::vector<std::string> & words) {
+    for (auto & character : bpe_tokenizer::utf8_characters(decoder_detokenize(vocab, tokens))) {
+        words.push_back(std::move(character));
+    }
+    tokens.clear();
+}
+
+static std::vector<std::string> split_no_space_words(const llama_vocab * vocab, const std::string & text) {
+    if (vocab == nullptr) {
+        throw std::invalid_argument("Chinese and Japanese timestamps need the decoder vocabulary");
+    }
+    std::vector<std::string> result;
+    std::vector<llama_token> byte_pieces;
+    for (const llama_token token : decoder_tokenize(vocab, nfkc_normalize(text))) {
+        if ((llama_vocab_get_attr(vocab, token) & LLAMA_TOKEN_ATTR_BYTE) != 0) {
+            byte_pieces.push_back(token);
+            continue;
+        }
+        if (!byte_pieces.empty()) {
+            append_byte_pieces(vocab, byte_pieces, result);
+        }
+        result.push_back(decoder_detokenize(vocab, {token}));
+    }
+    if (!byte_pieces.empty()) {
+        append_byte_pieces(vocab, byte_pieces, result);
+    }
+    return result;
 }
 
 static std::vector<std::string> split_words(const std::string & text) {
@@ -463,6 +579,8 @@ static std::vector<label_span> merge_spans(const std::vector<int32_t> & path, in
 
 std::vector<mtmd_timed_word> mtmd_align_word_timestamps(
         const std::string & transcript,
+        const std::string & language,
+        const llama_vocab * decoder_vocab,
         const std::string & alignment_tokenizer_json,
         const float * ctc_logits,
         int32_t n_frames_ctc,
@@ -474,7 +592,9 @@ std::vector<mtmd_timed_word> mtmd_align_word_timestamps(
     const bpe_tokenizer tokenizer(alignment_tokenizer_json);
     std::vector<word> words;
     std::vector<int32_t> labels;
-    for (const auto & piece : split_words(transcript)) {
+    const bool no_space = language == "ja" || language == "zh" || (language.empty() && chinese_or_japanese_script(transcript));
+    const std::vector<std::string> pieces = no_space ? split_no_space_words(decoder_vocab, transcript) : split_words(transcript);
+    for (const auto & piece : pieces) {
         word current;
         current.text = piece;
         const std::string normalized = normalize_word(piece);

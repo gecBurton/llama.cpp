@@ -281,6 +281,21 @@ static int generate_response(mtmd_cli_context & ctx, int n_predict) {
 }
 
 #ifdef MTMD_SPIKE_WORD_TIMESTAMPS
+static std::string word_timestamp_language(const mtmd_cli_context & ctx) {
+    static const char * languages[] = {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"};
+    for (const auto & msg : ctx.chat_history) {
+        if (msg.role != "system") {
+            continue;
+        }
+        for (const char * language : languages) {
+            if (msg.content.find("<|" + std::string(language) + "|>") != std::string::npos) {
+                return language;
+            }
+        }
+    }
+    return "";
+}
+
 static int emit_word_timestamps(mtmd_cli_context & ctx) {
     const char * tokenizer_json = mtmd_get_alignment_tokenizer_json(ctx.ctx_vision.get());
     if (tokenizer_json == nullptr || tokenizer_json[0] == '\0') {
@@ -300,6 +315,8 @@ static int emit_word_timestamps(mtmd_cli_context & ctx) {
         const std::string transcript = string_strip(ctx.generated_text_clean);
         const auto words = mtmd_align_word_timestamps(
             transcript,
+            word_timestamp_language(ctx),
+            ctx.vocab,
             tokenizer_json,
             input.logits.data(),
             input.n_rows,
