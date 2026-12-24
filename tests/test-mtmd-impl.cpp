@@ -10,6 +10,12 @@
 #include "mtmd-internal.h"
 #include "models/models.h"
 
+#ifdef MTMD_SPIKE_WORD_TIMESTAMPS
+#include "mtmd-timestamps.h"
+#include "gguf.h"
+#include "llama-cpp.h"
+#endif
+
 #include "chat-tts-norm.h"
 #include "jinja/lexer.h"
 #include "jinja/parser.h"
@@ -1822,6 +1828,198 @@ MAKE_TEST(test_qwen3a_tokens_for_frames) {
         t.assert_equal(name, expected, mtmd_graph_qwen3a::qwen3a_tokens_for_frames(frames));
     }
 }
+
+#ifdef MTMD_SPIKE_WORD_TIMESTAMPS
+struct test_ctc_event {
+    int frame;
+    int label;
+};
+
+static const char * test_ctc_tokenizer_json() {
+    return R"json({
+        "model": {
+            "vocab": {
+                "<unk>": 0,
+                "\u2581": 1,
+                "h": 2,
+                "e": 3,
+                "l": 4,
+                "o": 5,
+                "w": 6,
+                "r": 7,
+                "d": 8,
+                "\u2581h": 9,
+                "\u2581he": 10,
+                "ll": 11,
+                "llo": 12,
+                "\u2581hello": 13,
+                "\u2581w": 14,
+                "\u2581wo": 15,
+                "rl": 16,
+                "rld": 17,
+                "\u2581world": 18,
+                "\u3053": 19,
+                "\u3093": 20,
+                "\u306b": 21,
+                "\u3061": 22,
+                "\u306f": 23,
+                "\u4e16": 24,
+                "\u754c": 25,
+                "\u2581\u4e16": 26,
+                "\u2581\u4e16\u754c": 27
+            },
+            "merges": [
+                ["\u2581", "h"],
+                ["\u2581h", "e"],
+                ["l", "l"],
+                ["ll", "o"],
+                ["\u2581he", "llo"],
+                ["\u2581", "w"],
+                ["\u2581w", "o"],
+                ["r", "l"],
+                ["rl", "d"],
+                ["\u2581wo", "rld"],
+                ["\u2581", "\u4e16"],
+                ["\u2581\u4e16", "\u754c"]
+            ]
+        }
+    })json";
+}
+
+static std::vector<mtmd_timed_word> test_ctc_align(
+        const std::string & transcript,
+        int32_t n_frames,
+        const std::vector<test_ctc_event> & events,
+        const std::string & language = "",
+        const llama_vocab * decoder_vocab = nullptr) {
+    const int32_t n_classes = 28;
+    std::vector<float> logits(static_cast<size_t>(n_frames * n_classes), -10.0f);
+    for (const auto & event : events) {
+        logits[static_cast<size_t>(event.frame * n_classes + event.label)] = 10.0f;
+    }
+    return mtmd_align_word_timestamps(transcript, language, decoder_vocab, test_ctc_tokenizer_json(), logits.data(), n_frames, n_classes, n_frames * 8);
+}
+
+static void test_ctc_check_word(testing & t, const mtmd_timed_word & word, const char * text, double start, double end) {
+    t.assert_equal(std::string(text), word.text);
+    t.assert_true(std::fabs(word.start_s - start) < 1e-9);
+    t.assert_true(std::fabs(word.end_s - end) < 1e-9);
+}
+
+static llama_model_ptr test_make_decoder_vocab() {
+    gguf_context_ptr gguf(gguf_init_empty());
+    gguf_set_val_str(gguf.get(), "general.architecture", "llama");
+    gguf_set_val_u32(gguf.get(), "llama.context_length", 256);
+    gguf_set_val_u32(gguf.get(), "llama.embedding_length", 128);
+    gguf_set_val_u32(gguf.get(), "llama.feed_forward_length", 128);
+    gguf_set_val_u32(gguf.get(), "llama.block_count", 1);
+    gguf_set_val_u32(gguf.get(), "llama.attention.head_count", 2);
+    gguf_set_val_f32(gguf.get(), "llama.attention.layer_norm_rms_epsilon", 1e-5f);
+    gguf_set_val_str(gguf.get(), "tokenizer.ggml.model", "llama");
+    gguf_set_val_str(gguf.get(), "tokenizer.ggml.pre", "default");
+    gguf_set_val_bool(gguf.get(), "tokenizer.ggml.add_space_prefix", true);
+    const std::vector<std::string> pieces = {
+        "<unk>", "\u2581", "\u3053", "\u3093", "\u306b", "\u3061", "\u306f", "\u4e16", "\u754c", "\u2581\u4e16", "\u2581\u4e16\u754c",
+    };
+    std::vector<const char *> ptrs;
+    std::vector<float> scores(pieces.size(), 0.0f);
+    std::vector<int32_t> types(pieces.size(), LLAMA_TOKEN_TYPE_NORMAL);
+    for (size_t i = 0; i < pieces.size(); i++) {
+        ptrs.push_back(pieces[i].c_str());
+    }
+    scores[9] = -1.0f;
+    scores[10] = -2.0f;
+    types[0] = LLAMA_TOKEN_TYPE_UNKNOWN;
+    gguf_set_arr_str(gguf.get(), "tokenizer.ggml.tokens", ptrs.data(), ptrs.size());
+    gguf_set_arr_data(gguf.get(), "tokenizer.ggml.scores", GGUF_TYPE_FLOAT32, scores.data(), scores.size());
+    gguf_set_arr_data(gguf.get(), "tokenizer.ggml.token_type", GGUF_TYPE_INT32, types.data(), types.size());
+    gguf_set_val_u32(gguf.get(), "tokenizer.ggml.bos_token_id", 0);
+    llama_model_params params = llama_model_default_params();
+    params.vocab_only = true;
+    return llama_model_ptr(llama_model_init_from_user(gguf.get(), nullptr, nullptr, params));
+}
+
+MAKE_TEST(test_mtmd_ctc_align_english) {
+    const auto words = test_ctc_align("hello world", 4, {{0, 1}, {1, 13}, {2, 18}, {3, 1}});
+    t.assert_equal(size_t(2), words.size());
+    if (words.size() == 2) {
+        test_ctc_check_word(t, words[0], "hello", 0.08, 0.16);
+        test_ctc_check_word(t, words[1], "world", 0.16, 0.24);
+    }
+}
+
+MAKE_TEST(test_mtmd_ctc_align_repeated_labels) {
+    const auto words = test_ctc_align("oooo", 10, {{0, 1}, {1, 5}, {2, 1}, {3, 5}, {4, 1}, {5, 5}, {6, 1}, {7, 5}, {8, 1}, {9, 1}});
+    t.assert_equal(size_t(1), words.size());
+    if (words.size() == 1) {
+        test_ctc_check_word(t, words[0], "oooo", 0.08, 0.64);
+    }
+}
+
+MAKE_TEST(test_mtmd_ctc_align_fast_speech) {
+    const auto words = test_ctc_align("oo", 2, {});
+    t.assert_equal(size_t(1), words.size());
+    if (words.size() == 1) {
+        test_ctc_check_word(t, words[0], "oo", 0.0, 0.16);
+    }
+}
+
+MAKE_TEST(test_mtmd_ctc_align_nfkc_casefold) {
+    const auto words = test_ctc_align("\uFF28\uFF25\uFF2C\uFF2C\uFF2F", 3, {{0, 1}, {1, 13}, {2, 1}});
+    t.assert_equal(size_t(1), words.size());
+    if (words.size() == 1) {
+        test_ctc_check_word(t, words[0], "HELLO", 0.08, 0.16);
+    }
+}
+
+MAKE_TEST(test_mtmd_ctc_align_no_space_language) {
+    llama_model_ptr model = test_make_decoder_vocab();
+    t.assert_true(model != nullptr);
+    if (model == nullptr) {
+        return;
+    }
+    const llama_vocab * vocab = llama_model_get_vocab(model.get());
+    const auto words = test_ctc_align("\u3053\u3093\u306b\u3061\u306f\u4e16\u754c", 9, {{0, 1}, {1, 19}, {2, 20}, {3, 21}, {4, 22}, {5, 23}, {6, 24}, {7, 25}, {8, 1}}, "", vocab);
+    t.assert_equal(size_t(7), words.size());
+    if (words.size() == 7) {
+        test_ctc_check_word(t, words[0], "\u3053", 0.08, 0.16);
+        test_ctc_check_word(t, words[1], "\u3093", 0.16, 0.24);
+        test_ctc_check_word(t, words[2], "\u306b", 0.24, 0.32);
+        test_ctc_check_word(t, words[3], "\u3061", 0.32, 0.40);
+        test_ctc_check_word(t, words[4], "\u306f", 0.40, 0.48);
+        test_ctc_check_word(t, words[5], "\u4e16", 0.48, 0.56);
+        test_ctc_check_word(t, words[6], "\u754c", 0.56, 0.64);
+    }
+}
+
+MAKE_TEST(test_mtmd_ctc_align_empty_and_errors) {
+    t.assert_true(test_ctc_align("!!!", 2, {{0, 1}, {1, 1}}).empty());
+
+    bool insufficient = false;
+    try {
+        test_ctc_align("oooo", 3, {{0, 1}, {1, 1}, {2, 1}});
+    } catch (const std::runtime_error &) {
+        insufficient = true;
+    }
+    t.assert_true(insufficient);
+
+    bool no_decoder = false;
+    try {
+        test_ctc_align("\u3053\u3093\u306b\u3061\u306f", 2, {});
+    } catch (const std::invalid_argument &) {
+        no_decoder = true;
+    }
+    t.assert_true(no_decoder);
+
+    bool bad_input = false;
+    try {
+        mtmd_align_word_timestamps("hello", "", nullptr, test_ctc_tokenizer_json(), nullptr, 1, 28, 8);
+    } catch (const std::invalid_argument &) {
+        bad_input = true;
+    }
+    t.assert_true(bad_input);
+}
+#endif
 
 //
 // main
