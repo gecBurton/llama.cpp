@@ -248,6 +248,7 @@ struct test_model {
     bool     text_mrope = false; // the text model uses M-RoPE
     bool     test_decode = false;
     bool     test_batch = false;
+    bool     enable_word_timestamps = false;
 
     // optional overrides of the inputs, see make_inputs()
     std::vector<std::pair<int, int>> image_sizes;
@@ -1942,7 +1943,7 @@ static bool make_mmproj_g4(projector_type proj, mmproj_writer & w, test_model & 
             {
                 const uint32_t n_mel = 128;
                 const uint32_t k_dw  = 9;
-                const int64_t  n_ctc = 32;
+                const int64_t  n_ctc = 14965;
                 hp.n_layer = 9;
                 add_audio_kv(w, proj, hp, n_mel);
                 w.kv(KEY_AUDIO_SUBSMPL_FACTOR, uint32_t(8));
@@ -1982,6 +1983,7 @@ static bool make_mmproj_g4(projector_type proj, mmproj_writer & w, test_model & 
                 w.tensor(fmt(TN_CTC_OUT,     "weight"), {hp.n_embd, n_ctc});
                 w.tensor(fmt(TN_CTC_OUT,     "bias"),   {n_ctc});
                 tm.gen = test_cohere_ctc_output;
+                tm.enable_word_timestamps = true;
             } break;
         case PROJECTOR_TYPE_PARAKEET:
             {
@@ -4787,38 +4789,8 @@ static std::vector<test_input> make_inputs(const test_model & tm) {
     return res;
 }
 
-struct word_timestamp_env {
-    std::string previous;
-    bool had_previous = false;
-
-    word_timestamp_env() {
-        const char * value = std::getenv("MTMD_WORD_TIMESTAMPS");
-        had_previous = value != nullptr;
-        if (value != nullptr) {
-            previous = value;
-        }
-#ifdef _WIN32
-        _putenv_s("MTMD_WORD_TIMESTAMPS", "1");
-#else
-        setenv("MTMD_WORD_TIMESTAMPS", "1", 1);
-#endif
-    }
-
-    ~word_timestamp_env() {
-#ifdef _WIN32
-        _putenv_s("MTMD_WORD_TIMESTAMPS", had_previous ? previous.c_str() : "");
-#else
-        if (had_previous) {
-            setenv("MTMD_WORD_TIMESTAMPS", previous.c_str(), 1);
-        } else {
-            unsetenv("MTMD_WORD_TIMESTAMPS");
-        }
-#endif
-    }
-};
-
 static bool test_cohere_ctc_output(mtmd_context * ctx, std::vector<float> & out) {
-    const int32_t n_classes = 32;
+    const int32_t n_classes = 14965;
     const char * tokenizer = mtmd_get_alignment_tokenizer_json(ctx);
     if (tokenizer == nullptr || strcmp(tokenizer, "{}") != 0) {
         return false;
@@ -4847,7 +4819,6 @@ static bool test_cohere_ctc_output(mtmd_context * ctx, std::vector<float> & out)
         return false;
     }
 
-    word_timestamp_env enable;
     mtmd::batch_ptr batch(mtmd_batch_init(ctx));
     if (mtmd_batch_add_chunk(batch.get(), chunk) != 0 || mtmd_batch_encode(batch.get()) != 0) {
         return false;
@@ -5152,6 +5123,7 @@ static bool run_model(const std::string & fname, llama_model * text_model, const
     params.print_timings = false;
     params.n_threads     = 4;
     params.warmup        = true;
+    params.enable_word_timestamps = tm.enable_word_timestamps;
 
     mtmd::context_ptr ctx(mtmd_init_from_file(fname.c_str(), text_model, params));
     if (!ctx) {
