@@ -260,6 +260,7 @@ struct test_model {
     // audio generation: run a few steps with fixed inputs, append the outputs to out
     // the outputs are compared across backends, so they must not depend on random sampling
     std::function<bool(mtmd_context * ctx, std::vector<float> & out)> gen;
+    bool test_special_tokens = false;
 
     // non-empty: the case is known to fail, it is skipped and the reason is printed
     std::string todo;
@@ -4731,6 +4732,9 @@ static llama_model_ptr make_text_model(uint32_t n_embd, bool mrope, ggml_backend
     gguf_set_arr_data(g.get(), "tokenizer.ggml.scores", GGUF_TYPE_FLOAT32, scores.data(), scores.size());
     gguf_set_arr_data(g.get(), "tokenizer.ggml.token_type", GGUF_TYPE_INT32, types.data(), types.size());
     gguf_set_val_u32 (g.get(), "tokenizer.ggml.bos_token_id", 0);
+    gguf_set_val_u32 (g.get(), "tokenizer.ggml.eos_token_id", 1);
+    gguf_set_val_bool(g.get(), "tokenizer.ggml.add_bos_token", true);
+    gguf_set_val_bool(g.get(), "tokenizer.ggml.add_eos_token", true);
 
     llama_model_params mparams = llama_model_default_params();
     ggml_backend_dev_t devices[] = { dev, nullptr };
@@ -5194,6 +5198,45 @@ static void run_stream(run_ctx & rc, const test_model & tm) {
     rc.check(name, std::move(out), n_rows);
 }
 
+static bool test_prompt_special_tokens(mtmd_context * ctx, const llama_vocab * vocab) {
+    for (const bool add_special : {true, false}) {
+        mtmd_input_text text = { "tok_10", strlen("tok_10"), false, true };
+        mtmd_input_part part = { &text, nullptr };
+        const mtmd_input_part * parts[] = { &part };
+        mtmd::input_chunks chunks(mtmd_input_chunks_init());
+        if (mtmd_tokenize_from_parts(ctx, chunks.ptr.get(), parts, 1, add_special) != 0) {
+            return false;
+        }
+        std::vector<llama_token> actual;
+        for (size_t i = 0; i < chunks.size(); i++) {
+            size_t n_tokens = 0;
+            const auto * tokens = mtmd_input_chunk_get_tokens_text(chunks[i], &n_tokens);
+            if (tokens != nullptr) {
+                actual.insert(actual.end(), tokens, tokens + n_tokens);
+            }
+        }
+        llama_token middle[16];
+        const int n_middle = llama_tokenize(vocab, text.text, text.text_len, middle, 16, false, true);
+        if (n_middle < 0) {
+            return false;
+        }
+        std::vector<llama_token> expected(middle, middle + n_middle);
+        if (add_special) {
+            expected.insert(expected.begin(), 0);
+            expected.push_back(1);
+        }
+        if (actual != expected) {
+            printf("prompt special tokens: add_special=%d, actual=", add_special);
+            for (const auto token : actual) printf(" %d", token);
+            printf(", expected=");
+            for (const auto token : expected) printf(" %d", token);
+            printf("\n");
+            return false;
+        }
+    }
+    return true;
+}
+
 // returns false on error, if an output is not finite, or if a step grows the compute buffers
 static bool run_model(const std::string & fname, llama_model * text_model, const test_model & tm,
         const backend_config & bc, std::vector<std::vector<float>> & outputs) {
@@ -5227,6 +5270,9 @@ static bool run_model(const std::string & fname, llama_model * text_model, const
             const size_t n = out.size();
             rc.check("gen", std::move(out), n);
         }
+    }
+    if (tm.test_special_tokens && !test_prompt_special_tokens(ctx.get(), llama_model_get_vocab(text_model))) {
+        rc.fail("prompt special tokens", "actual token sequence mismatch");
     }
     return rc.ok;
 }
@@ -5302,6 +5348,7 @@ int main(int argc, char ** argv) {
         }
         tm.test_batch = proj == PROJECTOR_TYPE_INTERNVL;
         tm.test_decode = tm.test_batch || proj == PROJECTOR_TYPE_MLP || proj == PROJECTOR_TYPE_QWEN2VL || proj == PROJECTOR_TYPE_QWEN3VL || proj == PROJECTOR_TYPE_QWEN2A;
+        tm.test_special_tokens = proj == PROJECTOR_TYPE_MLP;
         printf("%s\n", name.c_str());
         if (!tm.todo.empty() && !run_todo) {
             printf("  TODO: %s\n", tm.todo.c_str());

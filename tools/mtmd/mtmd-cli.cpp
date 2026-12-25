@@ -454,21 +454,26 @@ static std::string chat_add_and_format(mtmd_cli_context & ctx, common_chat_msg &
     return formatted;
 }
 
-static int eval_message(mtmd_cli_context & ctx, common_chat_msg & msg, bool full_history = false) {
+static int eval_message(mtmd_cli_context & ctx, common_chat_msg & msg, const std::string * system_prompt = nullptr) {
     inject_test_response_marker();
 
     bool add_bos = ctx.chat_history.empty();
     std::string formatted_chat;
-    if (full_history) {
-        // some templates place the system turn after the media marker, so render both turns together
+    if (system_prompt != nullptr) {
+        // render an initial system turn with the user turn so the first request is special-tokenized once
         common_chat_templates_inputs inputs;
         inputs.use_jinja = ctx.use_jinja;
         inputs.add_bos = llama_vocab_get_add_bos(ctx.vocab);
         inputs.add_eos = llama_vocab_get_add_eos(ctx.vocab);
         inputs.messages = ctx.chat_history;
+        common_chat_msg system;
+        system.role = "system";
+        system.content = *system_prompt;
+        inputs.messages.push_back(system);
         inputs.messages.push_back(msg);
         inputs.add_generation_prompt = msg.role == "user";
         formatted_chat = common_chat_templates_apply(ctx.tmpls.get(), inputs).prompt.str();
+        ctx.chat_history.push_back(std::move(system));
         ctx.chat_history.push_back(msg);
     } else {
         formatted_chat = chat_add_and_format(ctx, msg);
@@ -526,12 +531,27 @@ static int eval_message(mtmd_cli_context & ctx, common_chat_msg & msg, bool full
         LOG_ERR("Unable to tokenize prompt, res = %d\n", res);
         return 1;
     }
+    const size_t n_chunks = mtmd_input_chunks_size(chunks.ptr.get());
+    if (std::getenv("MTMD_TEST_DUMP_TOKENS") != nullptr) {
+        for (size_t i = 0; i < n_chunks; i++) {
+            const auto * chunk = mtmd_input_chunks_get(chunks.ptr.get(), i);
+            size_t n_tokens = 0;
+            const auto * tokens = mtmd_input_chunk_get_tokens_text(chunk, &n_tokens);
+            if (tokens != nullptr) {
+                printf("PROMPT_TEXT_CHUNK %zu:", i);
+                for (size_t j = 0; j < n_tokens; j++) {
+                    printf(" %d", tokens[j]);
+                }
+                printf("\n");
+                fflush(stdout);
+            }
+        }
+    }
 
     ctx.bitmaps.entries.clear();
     ctx.videos.clear();
 
     // batch encode all media chunks, then decode each
-    size_t n_chunks = mtmd_input_chunks_size(chunks.ptr.get());
     auto eval_chunk = [&](size_t i) -> int {
         auto chunk = mtmd_input_chunks_get(chunks.ptr.get(), i);
         auto chunk_type = mtmd_input_chunk_get_type(chunk);
@@ -757,12 +777,7 @@ int main(int argc, char ** argv) {
     LOG_WRN("WARN: This is an experimental CLI for testing multimodal capability.\n");
     LOG_WRN("      For normal use cases, please use the standard llama-cli\n");
 
-    if (is_single_turn && !params.system_prompt.empty()) {
-        common_chat_msg msg;
-        msg.role = "system";
-        msg.content = params.system_prompt;
-        ctx.chat_history.push_back(std::move(msg));
-    } else if (eval_system_prompt_if_present()) {
+    if (!is_single_turn && eval_system_prompt_if_present()) {
         return 1;
     }
 
@@ -784,7 +799,7 @@ int main(int argc, char ** argv) {
                 return 1; // error is already printed by libmtmd
             }
         }
-        if (eval_message(ctx, msg, !params.system_prompt.empty())) {
+        if (eval_message(ctx, msg, params.system_prompt.empty() ? nullptr : &params.system_prompt)) {
             return 1;
         }
         if (!g_is_interrupted && generate_response(ctx, n_predict)) {
