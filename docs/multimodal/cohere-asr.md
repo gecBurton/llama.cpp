@@ -2,6 +2,15 @@
 
 Experimental Cohere Transcribe 2.0 timestamps use the layer-8 CTC head. Timestamps have 80 ms resolution normally, or 40 ms for fast speech requiring subframes. The layer-24 word-boundary head is not converted, so the original 10 ms refinement is not available.
 
+This feature is disabled by default. Install the ICU development headers and library using your package manager (for example, `libicu-dev` on Debian/Ubuntu or `icu4c` on Homebrew), then configure the timestamp build:
+
+```sh
+cmake -B build -DMTMD_SPIKE_WORD_TIMESTAMPS=ON
+cmake --build build --target llama-mtmd-cli
+```
+
+If multiple ICU installations are present, set `ICU_ROOT` to the intended installation prefix.
+
 Run one single-chunk audio input through the experimental CLI:
 
 ```sh

@@ -3290,15 +3290,28 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             return false;
         }
         ggml_tensor * ctc_logits = ggml_graph_get_tensor(gf, "ctc_logits");
-        if (ctc_logits == nullptr || ctc_logits->type != GGML_TYPE_F32 || !ggml_is_contiguous(ctc_logits)) {
-            LOG_ERR("%s: CTC logits are unavailable or not contiguous F32\n", __func__);
+        if (ctc_logits == nullptr || ctc_logits->type != GGML_TYPE_F32 || !ggml_is_contiguous(ctc_logits) || ggml_n_dims(ctc_logits) != 2) {
+            LOG_ERR("%s: CTC logits are unavailable or not a two-dimensional contiguous F32 tensor\n", __func__);
+            return false;
+        }
+        const int64_t n_rows = ctc_logits->ne[1];
+        const int64_t n_cols = ctc_logits->ne[0];
+        if (n_rows <= 0 || n_rows > std::numeric_limits<int32_t>::max() ||
+                n_cols <= 1 || n_cols > std::numeric_limits<int32_t>::max() || imgs.entries[0].nx() <= 0) {
+            LOG_ERR("%s: invalid CTC output dimensions [%lld, %lld]\n", __func__, (long long) n_cols, (long long) n_rows);
             return false;
         }
         auto & out = params->output->named["ctc_logits"];
-        out.n_rows         = (int32_t)ctc_logits->ne[1];
-        out.n_cols         = (int32_t)ctc_logits->ne[0];
-        out.n_frames_input = (int32_t)imgs.entries[0].nx();
-        out.data.resize(ggml_nelements(ctc_logits));
+        const uint64_t n_elements = (uint64_t) n_rows * (uint64_t) n_cols;
+        if (n_elements != (uint64_t) ggml_nelements(ctc_logits) ||
+                ggml_nbytes(ctc_logits) != n_elements * sizeof(float) || n_elements > out.data.max_size()) {
+            LOG_ERR("%s: invalid CTC output size\n", __func__);
+            return false;
+        }
+        out.n_rows         = (int32_t) n_rows;
+        out.n_cols         = (int32_t) n_cols;
+        out.n_frames_input = imgs.entries[0].nx();
+        out.data.resize((size_t) n_elements);
         ggml_backend_tensor_get(ctc_logits, out.data.data(), 0, ggml_nbytes(ctc_logits));
     }
 

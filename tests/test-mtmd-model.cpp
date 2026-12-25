@@ -253,6 +253,8 @@ struct test_model {
     bool     test_decode = false;
     bool     test_batch = false;
     bool     enable_word_timestamps = false;
+    std::vector<int64_t> ctc_weight_shape;
+    std::vector<int64_t> ctc_bias_shape;
 
     // optional overrides of the inputs, see make_inputs()
     std::vector<std::pair<int, int>> image_sizes;
@@ -1984,8 +1986,8 @@ static bool make_mmproj_g4(projector_type proj, mmproj_writer & w, test_model & 
                     w.tensor(fmt(TN_CONV_PW2,   "a", il, "bias"),   {hp.n_embd});
                 }
                 w.tensor(fmt(TN_MM_AUDIO_FC, "weight"), {hp.n_embd, hp.n_proj});
-                w.tensor(fmt(TN_CTC_OUT,     "weight"), {hp.n_embd, n_ctc});
-                w.tensor(fmt(TN_CTC_OUT,     "bias"),   {n_ctc});
+                w.tensor(fmt(TN_CTC_OUT,     "weight"), tm.ctc_weight_shape.empty() ? std::vector<int64_t>{hp.n_embd, n_ctc} : tm.ctc_weight_shape);
+                w.tensor(fmt(TN_CTC_OUT,     "bias"),   tm.ctc_bias_shape.empty()   ? std::vector<int64_t>{n_ctc}           : tm.ctc_bias_shape);
                 tm.gen = test_cohere_ctc_output;
                 tm.enable_word_timestamps = true;
             } break;
@@ -4859,26 +4861,29 @@ static bool test_cohere_ctc_output(mtmd_context * ctx, std::vector<float> & out)
     };
     const int32_t first = best_label(0);
     const int32_t second = best_label(1);
-    const bool distinct = first != second;
-    const std::string transcript = distinct ? "a b" : "a";
-    const std::string aligner_json =
-        R"json({"model":{"vocab":{"<unk>":0,"\u2581":14964,"a":)json" + std::to_string(first) +
-        R"json(,"b":)json" + std::to_string(second) +
-        R"json(,"\u2581a":)json" + std::to_string(first) +
-        R"json(,"\u2581b":)json" + std::to_string(second) +
-        R"json(},"merges":[["\u2581","a"],["\u2581","b"]]}})json";
-    const auto words = mtmd_align_word_timestamps(transcript, "", nullptr, aligner_json, named.data, named.n_rows, named.n_cols, named.n_frames_input);
-    const std::vector<mtmd_timed_word> expected_words = distinct
-        ? std::vector<mtmd_timed_word>{{"a", 0.0, 0.08}, {"b", 0.08, 0.10}}
-        : std::vector<mtmd_timed_word>{{"a", 0.0, 0.10}};
-    if (words.size() != expected_words.size()) {
-        return false;
-    }
-    for (size_t i = 0; i < words.size(); i++) {
-        if (words[i].text != expected_words[i].text ||
-                std::fabs(words[i].start_s - expected_words[i].start_s) > 1e-9 ||
-                std::fabs(words[i].end_s - expected_words[i].end_s) > 1e-9) {
+    // CTC blank is not a word label, so skip that generated alignment case
+    if (first != named.n_cols - 1 && second != named.n_cols - 1) {
+        const bool distinct = first != second;
+        const std::string transcript = distinct ? "a b" : "a";
+        const std::string aligner_json =
+            R"json({"model":{"vocab":{"<unk>":0,"\u2581":14964,"a":)json" + std::to_string(first) +
+            R"json(,"b":)json" + std::to_string(second) +
+            R"json(,"\u2581a":)json" + std::to_string(first) +
+            R"json(,"\u2581b":)json" + std::to_string(second) +
+            R"json(},"merges":[["\u2581","a"],["\u2581","b"]]}})json";
+        const auto words = mtmd_align_word_timestamps(transcript, "", nullptr, aligner_json, named.data, named.n_rows, named.n_cols, named.n_frames_input);
+        const std::vector<mtmd_timed_word> expected_words = distinct
+            ? std::vector<mtmd_timed_word>{{"a", 0.0, 0.08}, {"b", 0.08, 0.10}}
+            : std::vector<mtmd_timed_word>{{"a", 0.0, 0.10}};
+        if (words.size() != expected_words.size()) {
             return false;
+        }
+        for (size_t i = 0; i < words.size(); i++) {
+            if (words[i].text != expected_words[i].text ||
+                    std::fabs(words[i].start_s - expected_words[i].start_s) > 1e-9 ||
+                    std::fabs(words[i].end_s - expected_words[i].end_s) > 1e-9) {
+                return false;
+            }
         }
     }
 #endif
@@ -4895,6 +4900,46 @@ static std::string get_tmp_gguf_path() {
     // a random id per process avoids clashes between processes that run at the same time
     static const unsigned int proc_id = std::random_device{}();
     return (std::filesystem::temp_directory_path() / ("test-mtmd-model-" + std::to_string(proc_id) + "-" + std::to_string(++id) + ".gguf")).string();
+}
+
+static bool test_cohere_invalid_ctc_shapes() {
+    const int64_t n_embd = 64;
+    const int64_t n_classes = 14965;
+    struct invalid_ctc_case {
+        const char * name;
+        std::vector<int64_t> weight;
+        std::vector<int64_t> bias;
+    };
+    const std::vector<invalid_ctc_case> cases = {
+        {"weight rank",        {n_embd, n_classes, 2}, {n_classes}},
+        {"weight input width", {n_embd - 1, n_classes}, {n_classes}},
+        {"bias rank",          {n_embd, n_classes}, {1, n_classes}},
+        {"bias width",         {n_embd, n_classes}, {n_classes - 1}},
+    };
+    for (const auto & item : cases) {
+        mmproj_writer w;
+        test_model tm;
+        tm.ctc_weight_shape = item.weight;
+        tm.ctc_bias_shape   = item.bias;
+        if (!make_mmproj(PROJECTOR_TYPE_COHERE_ASR_V2, w, tm)) {
+            return false;
+        }
+        const std::string fname = get_tmp_gguf_path();
+        gguf_write_to_file(w.gguf.get(), fname.c_str(), false);
+        llama_model_ptr text_model = make_text_model(tm.n_embd_out, tm.text_mrope);
+        mtmd_context_params params = mtmd_context_params_default();
+        params.use_gpu               = false;
+        params.warmup                = false;
+        params.print_timings         = false;
+        params.enable_word_timestamps = true;
+        mtmd::context_ptr ctx(mtmd_init_from_file(fname.c_str(), text_model.get(), params));
+        std::filesystem::remove(fname);
+        if (ctx) {
+            printf("    malformed CTC %s was accepted\n", item.name);
+            return false;
+        }
+    }
+    return true;
 }
 
 struct backend_config {
@@ -5306,6 +5351,9 @@ int main(int argc, char ** argv) {
             }
         }
         std::filesystem::remove(fname);
+        if (proj == PROJECTOR_TYPE_COHERE_ASR_V2 && !test_cohere_invalid_ctc_shapes()) {
+            ok = false;
+        }
 
         printf("  %s\n", ok ? "OK" : "FAIL");
         ok ? n_ok++ : n_fail++;

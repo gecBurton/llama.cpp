@@ -4502,6 +4502,12 @@ struct mtmd_model_loader {
                     if ((model.ctc_out_w == nullptr) != (model.ctc_out_b == nullptr)) {
                         throw std::runtime_error("Cohere ASR requires both CTC weight and bias");
                     }
+                    if (model.ctc_out_w != nullptr &&
+                            (ggml_n_dims(model.ctc_out_w) != 2 || model.ctc_out_w->ne[0] != hparams.n_embd ||
+                             model.ctc_out_w->ne[1] <= 1 || model.ctc_out_w->ne[1] > std::numeric_limits<int32_t>::max() ||
+                             ggml_n_dims(model.ctc_out_b) != 1 || model.ctc_out_b->ne[0] != model.ctc_out_w->ne[1])) {
+                        throw std::runtime_error(mtmd_format("%s: unexpected Cohere CTC tensor layout\n", __func__));
+                    }
                 } break;
             case PROJECTOR_TYPE_NEMOTRON_TRANSCRIBE:
                 {

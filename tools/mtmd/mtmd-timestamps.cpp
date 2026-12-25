@@ -663,7 +663,7 @@ std::vector<mtmd_timed_word> mtmd_align_word_timestamps(
         const int64_t start = spans[label].start * step;
         const int64_t end = spans[label + item.labels.size() - 1].end * step;
         label += item.labels.size();
-        const double start_s = std::round(start * 0.01 * 100.0) / 100.0;
+        const double start_s = std::round(std::min(start, static_cast<int64_t>(n_frames_audio)) * 0.01 * 100.0) / 100.0;
         const double end_s = std::round(std::min(end, static_cast<int64_t>(n_frames_audio)) * 0.01 * 100.0) / 100.0;
         result.push_back({item.text, start_s, end_s});
     }

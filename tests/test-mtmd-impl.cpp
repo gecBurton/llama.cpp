@@ -1964,6 +1964,22 @@ MAKE_TEST(test_mtmd_ctc_align_fast_speech) {
     }
 }
 
+MAKE_TEST(test_mtmd_ctc_align_fast_speech_partial_tail) {
+    const int32_t n_classes = 29;
+    std::vector<float> logits(2 * n_classes, -10.0f);
+    for (const auto & event : {test_ctc_event{0, 13}, {0, 18}, {1, 9}, {1, 14}}) {
+        logits[event.frame * n_classes + event.label] = 10.0f;
+    }
+    const auto words = mtmd_align_word_timestamps("hello world h w", "", nullptr, test_ctc_tokenizer_json(), logits.data(), 2, n_classes, 9);
+    t.assert_equal(size_t(4), words.size());
+    if (words.size() == 4) {
+        test_ctc_check_word(t, words[0], "hello", 0.0, 0.04);
+        test_ctc_check_word(t, words[1], "world", 0.04, 0.08);
+        test_ctc_check_word(t, words[2], "h", 0.08, 0.09);
+        test_ctc_check_word(t, words[3], "w", 0.09, 0.09);
+    }
+}
+
 MAKE_TEST(test_mtmd_ctc_align_nfkc_casefold) {
     const auto words = test_ctc_align("\uFF28\uFF25\uFF2C\uFF2C\uFF2F", 3, {{0, 28}, {1, 13}, {2, 28}});
     t.assert_equal(size_t(1), words.size());

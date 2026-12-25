@@ -596,10 +596,15 @@ static int eval_message(mtmd_cli_context & ctx, common_chat_msg & msg) {
                     return 1;
                 }
                 mtmd_cli_context::pending_timestamp_input pending;
+                const uint64_t n_elements = (uint64_t) output.n_rows * (uint64_t) output.n_cols;
+                if (n_elements > pending.logits.max_size()) {
+                    LOG_ERR("CTC timestamp output is too large\n");
+                    return 1;
+                }
                 pending.n_rows         = output.n_rows;
                 pending.n_cols         = output.n_cols;
                 pending.n_frames_audio = output.n_frames_input;
-                pending.logits.assign(output.data, output.data + output.n_rows * output.n_cols);
+                pending.logits.assign(output.data, output.data + (size_t) n_elements);
                 ctx.pending_timestamps.push_back(std::move(pending));
             }
 #endif
@@ -766,6 +771,12 @@ int main(int argc, char ** argv) {
 #endif
 
     } else {
+#ifdef MTMD_SPIKE_WORD_TIMESTAMPS
+        if (std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr) {
+            LOG_ERR("The timestamp spike requires single-turn mode: pass one --audio file and -p\n");
+            return 1;
+        }
+#endif
         LOG("\n Running in chat mode, available commands:");
         if (mtmd_support_vision(ctx.ctx_vision.get())) {
             LOG("\n   /image <path>    load an image");
