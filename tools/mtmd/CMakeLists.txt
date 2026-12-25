@@ -12,7 +12,7 @@ endif()
 
 find_package(Threads REQUIRED)
 
-option(MTMD_SPIKE_WORD_TIMESTAMPS "Enable the development CTC word timestamp spike" OFF)
+option(MTMD_SPIKE_WORD_TIMESTAMPS "Enable the development CTC word timestamp spike" ON)
 if (MTMD_SPIKE_WORD_TIMESTAMPS)
     find_package(ICU COMPONENTS uc REQUIRED)
 endif()

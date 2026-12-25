@@ -325,12 +325,19 @@ static int emit_word_timestamps(mtmd_cli_context & ctx) {
             input.n_rows,
             input.n_cols,
             input.n_frames_audio);
+        const std::string language = word_timestamp_language(ctx);
         nlohmann::json response;
+        if (language.empty()) {
+            response["language"] = nullptr;
+        } else {
+            response["language"] = language;
+        }
+        response["duration"] = std::round(input.n_frames_audio * 0.01 * 100.0) / 100.0;
         response["text"] = transcript;
         response["words"] = nlohmann::json::array();
         for (const auto & item : words) {
             response["words"].push_back({
-                {"text", item.text},
+                {"word", item.text},
                 {"start", item.start_s},
                 {"end", item.end_s},
             });

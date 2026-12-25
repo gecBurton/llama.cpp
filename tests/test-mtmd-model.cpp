@@ -8,6 +8,10 @@
 #include "mtmd-helper.h"
 #include "mtmd-impl.h"
 
+#ifdef MTMD_SPIKE_WORD_TIMESTAMPS
+#include "mtmd-timestamps.h"
+#endif
+
 #include <cinttypes>
 #include <cstdarg>
 #include <cmath>
@@ -4844,6 +4848,40 @@ static bool test_cohere_ctc_output(mtmd_context * ctx, std::vector<float> & out)
         return false;
     }
     out.assign(named.data, named.data + named.n_rows * named.n_cols);
+#ifdef MTMD_SPIKE_WORD_TIMESTAMPS
+    if (named.n_rows != 2) {
+        return false;
+    }
+
+    auto best_label = [&](int32_t row) {
+        const float * values = named.data + row * named.n_cols;
+        return int32_t(std::max_element(values, values + named.n_cols) - values);
+    };
+    const int32_t first = best_label(0);
+    const int32_t second = best_label(1);
+    const bool distinct = first != second;
+    const std::string transcript = distinct ? "a b" : "a";
+    const std::string aligner_json =
+        R"json({"model":{"vocab":{"<unk>":0,"\u2581":14964,"a":)json" + std::to_string(first) +
+        R"json(,"b":)json" + std::to_string(second) +
+        R"json(,"\u2581a":)json" + std::to_string(first) +
+        R"json(,"\u2581b":)json" + std::to_string(second) +
+        R"json(},"merges":[["\u2581","a"],["\u2581","b"]]}})json";
+    const auto words = mtmd_align_word_timestamps(transcript, "", nullptr, aligner_json, named.data, named.n_rows, named.n_cols, named.n_frames_input);
+    const std::vector<mtmd_timed_word> expected_words = distinct
+        ? std::vector<mtmd_timed_word>{{"a", 0.0, 0.08}, {"b", 0.08, 0.10}}
+        : std::vector<mtmd_timed_word>{{"a", 0.0, 0.10}};
+    if (words.size() != expected_words.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < words.size(); i++) {
+        if (words[i].text != expected_words[i].text ||
+                std::fabs(words[i].start_s - expected_words[i].start_s) > 1e-9 ||
+                std::fabs(words[i].end_s - expected_words[i].end_s) > 1e-9) {
+            return false;
+        }
+    }
+#endif
     mtmd_batch_clear(batch.get());
     return mtmd_batch_get_output_named(batch.get(), chunk, "ctc_logits").data == nullptr;
 }

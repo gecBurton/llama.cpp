@@ -590,6 +590,9 @@ std::vector<mtmd_timed_word> mtmd_align_word_timestamps(
         throw std::invalid_argument("invalid CTC alignment inputs");
     }
     const bpe_tokenizer tokenizer(alignment_tokenizer_json);
+    if (tokenizer.blank_id != n_classes_ctc - 1) {
+        throw std::invalid_argument("CTC blank ID does not match the class count");
+    }
     std::vector<word> words;
     std::vector<int32_t> labels;
     const bool no_space = language == "ja" || language == "zh" || (language.empty() && chinese_or_japanese_script(transcript));
@@ -601,6 +604,11 @@ std::vector<mtmd_timed_word> mtmd_align_word_timestamps(
         if (!normalized.empty()) {
             current.labels = tokenizer.encode(normalized);
             current.labels.erase(std::remove(current.labels.begin(), current.labels.end(), tokenizer.blank_id), current.labels.end());
+            for (const int32_t label : current.labels) {
+                if (label < 0 || label >= n_classes_ctc) {
+                    throw std::invalid_argument("CTC label ID is outside the class range");
+                }
+            }
         }
         labels.insert(labels.end(), current.labels.begin(), current.labels.end());
         words.push_back(std::move(current));

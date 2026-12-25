@@ -1840,7 +1840,7 @@ static const char * test_ctc_tokenizer_json() {
         "model": {
             "vocab": {
                 "<unk>": 0,
-                "\u2581": 1,
+                "\u2581": 28,
                 "h": 2,
                 "e": 3,
                 "l": 4,
@@ -1892,7 +1892,7 @@ static std::vector<mtmd_timed_word> test_ctc_align(
         const std::vector<test_ctc_event> & events,
         const std::string & language = "",
         const llama_vocab * decoder_vocab = nullptr) {
-    const int32_t n_classes = 28;
+    const int32_t n_classes = 29;
     std::vector<float> logits(static_cast<size_t>(n_frames * n_classes), -10.0f);
     for (const auto & event : events) {
         logits[static_cast<size_t>(event.frame * n_classes + event.label)] = 10.0f;
@@ -1940,7 +1940,7 @@ static llama_model_ptr test_make_decoder_vocab() {
 }
 
 MAKE_TEST(test_mtmd_ctc_align_english) {
-    const auto words = test_ctc_align("hello world", 4, {{0, 1}, {1, 13}, {2, 18}, {3, 1}});
+    const auto words = test_ctc_align("hello world", 4, {{0, 28}, {1, 13}, {2, 18}, {3, 28}});
     t.assert_equal(size_t(2), words.size());
     if (words.size() == 2) {
         test_ctc_check_word(t, words[0], "hello", 0.08, 0.16);
@@ -1949,7 +1949,7 @@ MAKE_TEST(test_mtmd_ctc_align_english) {
 }
 
 MAKE_TEST(test_mtmd_ctc_align_repeated_labels) {
-    const auto words = test_ctc_align("oooo", 10, {{0, 1}, {1, 5}, {2, 1}, {3, 5}, {4, 1}, {5, 5}, {6, 1}, {7, 5}, {8, 1}, {9, 1}});
+    const auto words = test_ctc_align("oooo", 10, {{0, 28}, {1, 5}, {2, 28}, {3, 5}, {4, 28}, {5, 5}, {6, 28}, {7, 5}, {8, 28}, {9, 28}});
     t.assert_equal(size_t(1), words.size());
     if (words.size() == 1) {
         test_ctc_check_word(t, words[0], "oooo", 0.08, 0.64);
@@ -1965,7 +1965,7 @@ MAKE_TEST(test_mtmd_ctc_align_fast_speech) {
 }
 
 MAKE_TEST(test_mtmd_ctc_align_nfkc_casefold) {
-    const auto words = test_ctc_align("\uFF28\uFF25\uFF2C\uFF2C\uFF2F", 3, {{0, 1}, {1, 13}, {2, 1}});
+    const auto words = test_ctc_align("\uFF28\uFF25\uFF2C\uFF2C\uFF2F", 3, {{0, 28}, {1, 13}, {2, 28}});
     t.assert_equal(size_t(1), words.size());
     if (words.size() == 1) {
         test_ctc_check_word(t, words[0], "HELLO", 0.08, 0.16);
@@ -1979,7 +1979,7 @@ MAKE_TEST(test_mtmd_ctc_align_no_space_language) {
         return;
     }
     const llama_vocab * vocab = llama_model_get_vocab(model.get());
-    const auto words = test_ctc_align("\u3053\u3093\u306b\u3061\u306f\u4e16\u754c", 9, {{0, 1}, {1, 19}, {2, 20}, {3, 21}, {4, 22}, {5, 23}, {6, 24}, {7, 25}, {8, 1}}, "", vocab);
+    const auto words = test_ctc_align("\u3053\u3093\u306b\u3061\u306f\u4e16\u754c", 9, {{0, 28}, {1, 19}, {2, 20}, {3, 21}, {4, 22}, {5, 23}, {6, 24}, {7, 25}, {8, 28}}, "", vocab);
     t.assert_equal(size_t(7), words.size());
     if (words.size() == 7) {
         test_ctc_check_word(t, words[0], "\u3053", 0.08, 0.16);
@@ -1993,11 +1993,11 @@ MAKE_TEST(test_mtmd_ctc_align_no_space_language) {
 }
 
 MAKE_TEST(test_mtmd_ctc_align_empty_and_errors) {
-    t.assert_true(test_ctc_align("!!!", 2, {{0, 1}, {1, 1}}).empty());
+    t.assert_true(test_ctc_align("!!!", 2, {{0, 28}, {1, 28}}).empty());
 
     bool insufficient = false;
     try {
-        test_ctc_align("oooo", 3, {{0, 1}, {1, 1}, {2, 1}});
+        test_ctc_align("oooo", 3, {{0, 28}, {1, 28}, {2, 28}});
     } catch (const std::runtime_error &) {
         insufficient = true;
     }
@@ -2013,11 +2013,28 @@ MAKE_TEST(test_mtmd_ctc_align_empty_and_errors) {
 
     bool bad_input = false;
     try {
-        mtmd_align_word_timestamps("hello", "", nullptr, test_ctc_tokenizer_json(), nullptr, 1, 28, 8);
+        mtmd_align_word_timestamps("hello", "", nullptr, test_ctc_tokenizer_json(), nullptr, 1, 29, 8);
     } catch (const std::invalid_argument &) {
         bad_input = true;
     }
     t.assert_true(bad_input);
+
+    const std::vector<const char *> invalid_tokenizers = {
+        R"json({"model":{"vocab":{"<unk>":0,"\u2581":-1},"merges":[]}})json",
+        R"json({"model":{"vocab":{"<unk>":0,"\u2581":3},"merges":[]}})json",
+        R"json({"model":{"vocab":{"<unk>":0,"\u2581":1,"o":-2},"merges":[]}})json",
+        R"json({"model":{"vocab":{"<unk>":0,"\u2581":1,"o":2},"merges":[]}})json",
+    };
+    for (const char * json : invalid_tokenizers) {
+        const std::array<float, 2 * 2> logits = {};
+        bool rejects = false;
+        try {
+            mtmd_align_word_timestamps("oo", "", nullptr, json, logits.data(), 2, 2, 16);
+        } catch (const std::invalid_argument &) {
+            rejects = true;
+        }
+        t.assert_true(rejects);
+    }
 }
 #endif
 
