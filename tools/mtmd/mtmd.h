@@ -115,6 +115,7 @@ struct mtmd_context_params {
     const char * media_marker;
     enum llama_flash_attn_type flash_attn_type;
     bool warmup; // whether to run a warmup encode pass after initialization
+    bool enable_word_timestamps; // construct supported timestamp heads during warmup and encoding, default: false
 
     // limit number of image tokens, only for vision models with dynamic resolution
     int image_min_tokens; // minimum number of tokens for image input (default: read from metadata)
@@ -402,6 +403,7 @@ struct mtmd_named_output {
 };
 
 // get a named auxiliary tensor from a single-chunk batch, data is null if it was not produced
+// timestamp-enabled models produce timestamp tensors only when enable_word_timestamps was set at initialization
 // returns an empty result for multi-chunk batches or a chunk other than the sole entry
 // n_frames_input is the audio spectrogram frame count when the model provides it
 MTMD_API struct mtmd_named_output mtmd_batch_get_output_named(const mtmd_batch * batch,

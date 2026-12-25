@@ -1,7 +1,6 @@
 #include "models.h"
 
 #include <cmath>
-#include <cstdlib>
 
 // conv subsampling + macaron conformer with rope and qk norm, then a linear bridge to the decoder width
 ggml_cgraph * mtmd_graph_cohere_asr_v2::build() {
@@ -87,7 +86,7 @@ ggml_cgraph * mtmd_graph_cohere_asr_v2::build() {
         cur = ggml_add(ctx0, cur, ggml_scale(ctx0, x, 0.5f));
         cb(cur, "layer_out", il);
 
-        if (il == word_timestamp_layer && model.ctc_out_w != nullptr && std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr) {
+        if (il == word_timestamp_layer && model.ctc_out_w != nullptr && enable_word_timestamps) {
             ggml_tensor * ctc_logits = ggml_add(ctx0, build_mm(model.ctc_out_w, cur), model.ctc_out_b);
             cb(ctc_logits, "ctc_logits", -1);
             ggml_build_forward_expand(gf, ctc_logits);

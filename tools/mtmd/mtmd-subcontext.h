@@ -29,6 +29,7 @@ enum mtmd_flash_attn_type {
 struct mtmd_subctx_params {
     enum mtmd_flash_attn_type flash_attn_type;
     bool warmup;
+    bool enable_word_timestamps;
 };
 
 // the device the weights and the graphs are placed on, nullptr means CPU
@@ -236,6 +237,7 @@ struct mtmd_subcontext {
     bool is_allocated = false;
 
     bool debug_output_embeddings = false;
+    const bool enable_word_timestamps;
 
     bool support_batch = false;
 

@@ -197,7 +197,8 @@ mtmd_subcontext::mtmd_subcontext(const mtmd_model & model, mtmd_backends & backe
         model(model),
         backends(backends),
         max_nodes(model.max_nodes),
-        flash_attn_type(params.flash_attn_type) {
+        flash_attn_type(params.flash_attn_type),
+        enable_word_timestamps(params.enable_word_timestamps) {
     if (flash_attn_type == MTMD_FLASH_ATTN_TYPE_AUTO && !model.flash_attn_auto) {
         flash_attn_type = MTMD_FLASH_ATTN_TYPE_DISABLED;
     }
@@ -3279,7 +3280,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         return false;
     }
 
-    if (model.proj_type == PROJECTOR_TYPE_COHERE_ASR_V2 && std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr) {
+    if (model.proj_type == PROJECTOR_TYPE_COHERE_ASR_V2 && enable_word_timestamps) {
         if (params->output == nullptr) {
             LOG_ERR("%s: no output object for CTC logits\n", __func__);
             return false;

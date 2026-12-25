@@ -182,6 +182,9 @@ struct mtmd_cli_context {
         mparams.n_threads        = params.cpuparams.n_threads;
         mparams.flash_attn_type  = params.flash_attn_type;
         mparams.warmup           = params.warmup;
+#ifdef MTMD_SPIKE_WORD_TIMESTAMPS
+        mparams.enable_word_timestamps = std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr;
+#endif
         mparams.image_min_tokens = params.image_min_tokens;
         mparams.image_max_tokens = params.image_max_tokens;
         {

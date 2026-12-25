@@ -613,6 +613,7 @@ mtmd_context_params mtmd_context_params_default() {
         /* media_marker      */ mtmd_default_marker(),
         /* flash_attn_type   */ LLAMA_FLASH_ATTN_TYPE_AUTO,
         /* warmup            */ true,
+        /* enable_word_timestamps */ false,
         /* image_min_tokens  */ -1,
         /* image_max_tokens  */ -1,
         /* cb_eval           */ nullptr,
@@ -981,6 +982,7 @@ struct mtmd_context {
         mtmd_subctx_params sctx_params {
             /* flash_attn_type   */ mtmd_to_flash_attn_type(ctx_params.flash_attn_type),
             /* warmup            */ ctx_params.warmup,
+            /* enable_word_timestamps */ ctx_params.enable_word_timestamps,
         };
         if (models.v) {
             ctx_v = std::make_unique<mtmd_subcontext>(*models.v, *backends, sctx_params);
@@ -4988,7 +4990,7 @@ static int32_t mtmd_batch_encode_impl(mtmd_batch * batch) {
         }
     }
 
-    if (batch->ctx->proj_type_a() == PROJECTOR_TYPE_COHERE_ASR_V2 && std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr && batch->entries.size() != 1) {
+    if (batch->ctx->proj_type_a() == PROJECTOR_TYPE_COHERE_ASR_V2 && batch->ctx->ctx_a->enable_word_timestamps && batch->entries.size() != 1) {
         LOG_ERR("%s: CTC word timestamps require exactly one audio chunk per batch, got %zu\n", __func__, batch->entries.size());
         return 1;
     }
