@@ -1887,18 +1887,32 @@ static const char * test_ctc_tokenizer_json() {
     })json";
 }
 
+static std::vector<mtmd_timed_word> test_ctc_align_with_tokenizer(
+        const std::string & transcript,
+        int32_t n_frames,
+        int32_t n_classes,
+        const std::string & tokenizer_json,
+        const std::vector<test_ctc_event> & events,
+        const std::string & language = "",
+        const llama_vocab * decoder_vocab = nullptr,
+        int32_t n_frames_audio = 0) {
+    if (n_frames_audio == 0) {
+        n_frames_audio = n_frames * 8;
+    }
+    std::vector<float> logits(static_cast<size_t>(n_frames) * n_classes, -10.0f);
+    for (const auto & event : events) {
+        logits[static_cast<size_t>(event.frame * n_classes + event.label)] = 10.0f;
+    }
+    return mtmd_align_word_timestamps(transcript, language, decoder_vocab, tokenizer_json, logits.data(), n_frames, n_classes, n_frames_audio);
+}
+
 static std::vector<mtmd_timed_word> test_ctc_align(
         const std::string & transcript,
         int32_t n_frames,
         const std::vector<test_ctc_event> & events,
         const std::string & language = "",
         const llama_vocab * decoder_vocab = nullptr) {
-    const int32_t n_classes = 29;
-    std::vector<float> logits(static_cast<size_t>(n_frames * n_classes), -10.0f);
-    for (const auto & event : events) {
-        logits[static_cast<size_t>(event.frame * n_classes + event.label)] = 10.0f;
-    }
-    return mtmd_align_word_timestamps(transcript, language, decoder_vocab, test_ctc_tokenizer_json(), logits.data(), n_frames, n_classes, n_frames * 8);
+    return test_ctc_align_with_tokenizer(transcript, n_frames, 29, test_ctc_tokenizer_json(), events, language, decoder_vocab);
 }
 
 static void test_ctc_check_word(testing & t, const mtmd_timed_word & word, const char * text, double start, double end) {
@@ -2036,6 +2050,52 @@ MAKE_TEST(test_mtmd_ctc_align_non_finite_logits) {
     std::vector<float> all_inf(2 * 29, -10.0f);
     std::fill(all_inf.end() - 29, all_inf.end(), -std::numeric_limits<float>::infinity());
     expect_invalid(all_inf);
+}
+
+struct test_ctc_reference_case {
+    const char * text;
+    std::vector<int32_t> labels;
+    std::vector<mtmd_timed_word> expected;
+};
+
+// The official label vectors use CohereAsrV2Processor. This compact tokenizer fragment comes from:
+// https://huggingface.co/CohereLabs/cohere-transcribe-2.0/blob/e7a14c47621a0b2f905fe22e42f601ac0e218201/alignment_tokenizer/tokenizer.json
+static const char * test_ctc_official_tokenizer_json() {
+    return R"json({"model":{"vocab":{"<unk>":0,"<0xA3>":164,"<0xA5>":166,"<0xD9>":218,"\u2581a":258,"\u2581s":263,"\u2581c":268,"\u2581h":278,"\u2581b":281,"or":282,"\u2581n":285,"as":287,"el":298,"ve":322,"ow":327,"\u2581st":350,"ld":395,"ell":396,"\u2581\u03c0":416,"se":420,"\u2581\u03ba":435,"\u2581\u03c3":451,"\u2581na":690,"\u2581\u03bf":817,"\u2581str":916,"\u2581\u03ba\u03b1":999,"\u03bf\u03bb":1016,"\u2581\u0644":1175,"\u2581\u03c0\u03bf\u03bb":1243,"\u2581ca":1260,"\u03c6\u03bf":1343,"ello":1826,"\u03c3\u03b1":1974,"\u2581\u03c0\u03bf\u03bb\u03cd":2106,"\u2581\u0644\u0627":3781,".":4539,"asse":5020,"\u2581\u03ba\u03b1\u03bb":5036,"\u03af\u03c3":5051,"ellow":7163,"e":12471,"a":12472,"t":12473,"o":12474,"n":12475,"s":12477,"r":12478,"h":12479,"l":12480,"d":12481,"c":12483,"f":12487,"w":12488,"b":12490,"v":12491,"\u03b1":12494,"\u03bf":12497,"\u00e9":12502,"\u03c0":12504,"\u03c3":12505,"\u03c5":12508,"\u03ba":12509,"\u0627":12511,"\u03bb":12512,"\u03af":12513,"\u0644":12516,"\u03cc":12517,"\u03cd":12538,"\u03c6":12566,"\u00ef":13177,"\u2581":14964},"merges":[["\u2581","a"],["\u2581","s"],["\u2581","c"],["\u2581","h"],["\u2581","b"],["o","r"],["\u2581","n"],["a","s"],["e","l"],["v","e"],["o","w"],["\u2581s","t"],["l","d"],["el","l"],["\u2581","\u03c0"],["s","e"],["\u2581","\u03ba"],["\u2581","\u03c3"],["\u2581n","a"],["\u2581","\u03bf"],["\u2581st","r"],["\u2581\u03ba","\u03b1"],["\u03bf","\u03bb"],["\u2581","\u0644"],["\u2581\u03c0","\u03bf\u03bb"],["\u2581c","a"],["\u03c6","\u03bf"],["ell","o"],["\u03c3","\u03b1"],["\u2581\u03c0\u03bf\u03bb","\u03cd"],["\u2581\u0644","\u0627"],["as","se"],["\u2581\u03ba\u03b1","\u03bb"],["\u03af","\u03c3"],["ell","ow"]]}})json";
+}
+
+MAKE_TEST(test_mtmd_ctc_align_official_reference) {
+    const int32_t blank = 14964;
+    const std::vector<test_ctc_reference_case> cases = {
+        {"Stra\u00dfe \u0663\u066b\u0665 \uff28\uff25\uff2c\uff2c\uff2f", {916, 5020, 218, 164, 4539, 218, 166, 278, 1826}, {{"Stra\u00dfe", 0.08, 0.24}, {"\u0663\u066b\u0665", 0.24, 0.64}, {"HELLO", 0.64, 0.80}}},
+        {"hello-world", {278, 7163, 282, 395}, {{"hello-world", 0.08, 0.40}}},
+        {"\u03c0\u03bf\u03bb\u03cd \u03ba\u03b1\u03bb\u03cc", {2106, 5036, 12517}, {{"\u03c0\u03bf\u03bb\u03cd", 0.08, 0.16}, {"\u03ba\u03b1\u03bb\u03cc", 0.16, 0.32}}},
+        {"\u0644\u0627", {3781}, {{"\u0644\u0627", 0.08, 0.16}}},
+        {"\u039f\u03a3 \u039f\u03a3\u0391", {817, 12505, 817, 1974}, {{"\u039f\u03a3", 0.08, 0.24}, {"\u039f\u03a3\u0391", 0.24, 0.40}}},
+        {"NA\u00cfVE CAF\u00c9", {690, 13177, 322, 1260, 12487, 12502}, {{"NA\u00cfVE", 0.08, 0.32}, {"CAF\u00c9", 0.32, 0.56}}},
+        {"NAI\u0308VE CAFE\u0301", {690, 13177, 322, 1260, 12487, 12502}, {{"NA\u00cfVE", 0.08, 0.32}, {"CAF\u00c9", 0.32, 0.56}}},
+        {"a\u00a0b\u2003c", {258, 281, 268}, {{"a", 0.08, 0.16}, {"b", 0.16, 0.24}, {"c", 0.24, 0.32}}},
+        {"a  b", {258, 281}, {{"a", 0.08, 0.16}, {"b", 0.16, 0.24}}},
+        {"\u201cHello\u201d \u2014 na\u00efve", {278, 1826, 690, 13177, 322}, {{"\u201cHello\u201d", 0.08, 0.24}, {"na\u00efve", 0.24, 0.48}}},
+        {"\u03a3\u038a\u03a3\u03a5\u03a6\u039f\u03a3", {451, 5051, 12508, 1343, 12505}, {{"\u03a3\u038a\u03a3\u03a5\u03a6\u039f\u03a3", 0.08, 0.48}}},
+    };
+    const int32_t n_classes = blank + 1;
+    for (const auto & item : cases) {
+        std::vector<test_ctc_event> events = {{0, blank}};
+        for (size_t i = 0; i < item.labels.size(); i++) {
+            events.push_back({static_cast<int>(i + 1), item.labels[i]});
+        }
+        events.push_back({static_cast<int>(item.labels.size() + 1), blank});
+        const auto actual = test_ctc_align_with_tokenizer(item.text, static_cast<int32_t>(item.labels.size() + 2), n_classes, test_ctc_official_tokenizer_json(), events, "en");
+        if (!t.assert_equal(item.expected.size(), actual.size())) {
+            continue;
+        }
+        for (size_t i = 0; i < item.expected.size(); i++) {
+            t.assert_equal(item.expected[i].text, actual[i].text);
+            t.assert_true(std::fabs(item.expected[i].start_s - actual[i].start_s) < 1e-9);
+            t.assert_true(std::fabs(item.expected[i].end_s - actual[i].end_s) < 1e-9);
+        }
+    }
 }
 
 MAKE_TEST(test_mtmd_ctc_align_empty_and_errors) {
