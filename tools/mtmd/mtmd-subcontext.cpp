@@ -3301,7 +3301,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             LOG_ERR("%s: invalid CTC output dimensions [%lld, %lld]\n", __func__, (long long) n_cols, (long long) n_rows);
             return false;
         }
-        auto & out = params->output->named["ctc_logits"];
+        auto & out = params->output->ctc;
         const uint64_t n_elements = (uint64_t) n_rows * (uint64_t) n_cols;
         if (n_elements != (uint64_t) ggml_nelements(ctc_logits) ||
                 ggml_nbytes(ctc_logits) != n_elements * sizeof(float) || n_elements > out.data.max_size()) {

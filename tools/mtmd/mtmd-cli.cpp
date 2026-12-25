@@ -9,9 +9,9 @@
 #include "chat.h"
 #include "mtmd.h"
 #include "mtmd-helper.h"
+#include "mtmd-timestamps.h"
 
 #ifdef MTMD_SPIKE_WORD_TIMESTAMPS
-#include "mtmd-timestamps.h"
 #include <nlohmann/json.hpp>
 #endif
 
@@ -590,21 +590,21 @@ static int eval_message(mtmd_cli_context & ctx, common_chat_msg & msg) {
             ctx.n_past = new_n_past;
 #ifdef MTMD_SPIKE_WORD_TIMESTAMPS
             if (std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr) {
-                const auto output = mtmd_batch_get_output_named(mbatch.get(), chunk, "ctc_logits");
-                if (output.data == nullptr || output.n_rows <= 0 || output.n_cols <= 1 || output.n_frames_input <= 0) {
+                const auto * output = mtmd_batch_get_output_ctc(mbatch.get(), chunk);
+                if (output == nullptr || output->n_rows <= 0 || output->n_cols <= 1 || output->n_frames_input <= 0) {
                     LOG_ERR("No CTC timestamp output was produced; use a timestamp-enabled mmproj and one audio chunk\n");
                     return 1;
                 }
                 mtmd_cli_context::pending_timestamp_input pending;
-                const uint64_t n_elements = (uint64_t) output.n_rows * (uint64_t) output.n_cols;
+                const uint64_t n_elements = (uint64_t) output->n_rows * (uint64_t) output->n_cols;
                 if (n_elements > pending.logits.max_size()) {
                     LOG_ERR("CTC timestamp output is too large\n");
                     return 1;
                 }
-                pending.n_rows         = output.n_rows;
-                pending.n_cols         = output.n_cols;
-                pending.n_frames_audio = output.n_frames_input;
-                pending.logits.assign(output.data, output.data + (size_t) n_elements);
+                pending.n_rows         = output->n_rows;
+                pending.n_cols         = output->n_cols;
+                pending.n_frames_audio = output->n_frames_input;
+                pending.logits.assign(output->data.begin(), output->data.end());
                 ctx.pending_timestamps.push_back(std::move(pending));
             }
 #endif

@@ -5,6 +5,20 @@
 #include <vector>
 
 struct llama_vocab;
+struct mtmd_context;
+struct mtmd_batch;
+struct mtmd_input_chunk;
+
+struct mtmd_output_ctc {
+    std::vector<float> data;
+    int32_t n_rows = 0;
+    int32_t n_cols = 0;
+    int32_t n_frames_input = 0;
+};
+
+// valid until the batch is modified or freed; nullptr when CTC output is unavailable
+const mtmd_output_ctc * mtmd_batch_get_output_ctc(const mtmd_batch * batch, const mtmd_input_chunk * chunk);
+const char * mtmd_get_alignment_tokenizer_json(const mtmd_context * ctx);
 
 struct mtmd_timed_word {
     std::string text;

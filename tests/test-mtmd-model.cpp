@@ -7,10 +7,7 @@
 #include "mtmd.h"
 #include "mtmd-helper.h"
 #include "mtmd-impl.h"
-
-#ifdef MTMD_SPIKE_WORD_TIMESTAMPS
 #include "mtmd-timestamps.h"
-#endif
 
 #include <cinttypes>
 #include <cstdarg>
@@ -4829,11 +4826,12 @@ static bool test_cohere_ctc_output(mtmd_context * ctx, std::vector<float> & out)
     if (mtmd_batch_add_chunk(batch.get(), chunk) != 0 || mtmd_batch_encode(batch.get()) != 0) {
         return false;
     }
-    const mtmd_named_output named = mtmd_batch_get_output_named(batch.get(), chunk, "ctc_logits");
-    if (named.data == nullptr || named.n_cols != n_classes || named.n_frames_input <= 0 ||
-            named.n_rows != (named.n_frames_input + 7) / 8) {
+    const auto * named_output = mtmd_batch_get_output_ctc(batch.get(), chunk);
+    if (named_output == nullptr || named_output->n_cols != n_classes || named_output->n_frames_input <= 0 ||
+            named_output->n_rows != (named_output->n_frames_input + 7) / 8) {
         return false;
     }
+    const auto & named = *named_output;
     for (int32_t i = 0; i < named.n_rows * named.n_cols; i++) {
         if (!std::isfinite(named.data[i])) {
             return false;
@@ -4844,19 +4842,18 @@ static bool test_cohere_ctc_output(mtmd_context * ctx, std::vector<float> & out)
         return false;
     }
     mtmd::input_chunk_ptr other(mtmd_input_chunk_copy(chunk));
-    const mtmd_named_output wrong_chunk = mtmd_batch_get_output_named(batch.get(), other.get(), "ctc_logits");
-    const mtmd_named_output missing = mtmd_batch_get_output_named(batch.get(), chunk, "not_a_tensor");
-    if (wrong_chunk.data != nullptr || missing.data != nullptr || mtmd_batch_add_chunk(batch.get(), other.get()) == 0) {
+    const auto * wrong_chunk = mtmd_batch_get_output_ctc(batch.get(), other.get());
+    if (wrong_chunk != nullptr || mtmd_batch_add_chunk(batch.get(), other.get()) == 0) {
         return false;
     }
-    out.assign(named.data, named.data + named.n_rows * named.n_cols);
+    out = named.data;
 #ifdef MTMD_SPIKE_WORD_TIMESTAMPS
     if (named.n_rows != 2) {
         return false;
     }
 
     auto best_label = [&](int32_t row) {
-        const float * values = named.data + row * named.n_cols;
+        const float * values = named.data.data() + row * named.n_cols;
         return int32_t(std::max_element(values, values + named.n_cols) - values);
     };
     const int32_t first = best_label(0);
@@ -4871,7 +4868,7 @@ static bool test_cohere_ctc_output(mtmd_context * ctx, std::vector<float> & out)
             R"json(,"\u2581a":)json" + std::to_string(first) +
             R"json(,"\u2581b":)json" + std::to_string(second) +
             R"json(},"merges":[["\u2581","a"],["\u2581","b"]]}})json";
-        const auto words = mtmd_align_word_timestamps(transcript, "", nullptr, aligner_json, named.data, named.n_rows, named.n_cols, named.n_frames_input);
+        const auto words = mtmd_align_word_timestamps(transcript, "", nullptr, aligner_json, named.data.data(), named.n_rows, named.n_cols, named.n_frames_input);
         const std::vector<mtmd_timed_word> expected_words = distinct
             ? std::vector<mtmd_timed_word>{{"a", 0.0, 0.08}, {"b", 0.08, 0.10}}
             : std::vector<mtmd_timed_word>{{"a", 0.0, 0.10}};
@@ -4888,7 +4885,7 @@ static bool test_cohere_ctc_output(mtmd_context * ctx, std::vector<float> & out)
     }
 #endif
     mtmd_batch_clear(batch.get());
-    return mtmd_batch_get_output_named(batch.get(), chunk, "ctc_logits").data == nullptr;
+    return mtmd_batch_get_output_ctc(batch.get(), chunk) == nullptr;
 }
 
 //

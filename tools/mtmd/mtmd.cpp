@@ -2869,7 +2869,7 @@ static int32_t mtmd_encode_chunk_impl(mtmd_context * ctx, const mtmd_input_chunk
         return 0;
     }
     output.release_buffer();
-    output.named.clear();
+    output.ctc = {};
     out_embd.clear();
     if (chunk->type == MTMD_INPUT_CHUNK_TYPE_IMAGE) {
         if (!ctx->ctx_v) {
@@ -4935,7 +4935,7 @@ void mtmd_batch_free(mtmd_batch * batch) {
 void mtmd_batch_clear(mtmd_batch * batch) {
     batch->entries.clear();
     batch->output.release_buffer();
-    batch->output.named.clear();
+    batch->output.ctc = {};
     batch->encoded = false;
 }
 
@@ -5062,19 +5062,11 @@ float * mtmd_batch_get_output_embd(mtmd_batch * batch, const mtmd_input_chunk * 
     return (offset + mtmd_input_chunk_get_n_tokens(chunk))*width <= batch->output.host.size() ? data + offset*width : nullptr;
 }
 
-mtmd_named_output mtmd_batch_get_output_named(const mtmd_batch * batch, const mtmd_input_chunk * chunk, const char * name) {
-    mtmd_named_output result{};
-    if (name == nullptr || batch->entries.size() != 1 || batch->entries.front() != chunk || batch->output_offset(chunk) < 0) {
-        return result;
+const mtmd_output_ctc * mtmd_batch_get_output_ctc(const mtmd_batch * batch, const mtmd_input_chunk * chunk) {
+    if (batch->entries.size() != 1 || batch->entries.front() != chunk || batch->output_offset(chunk) < 0 || batch->output.ctc.data.empty()) {
+        return nullptr;
     }
-    const auto found = batch->output.named.find(name);
-    if (found != batch->output.named.end()) {
-        result.data           = found->second.data.data();
-        result.n_rows         = found->second.n_rows;
-        result.n_cols         = found->second.n_cols;
-        result.n_frames_input = found->second.n_frames_input;
-    }
-    return result;
+    return &batch->output.ctc;
 }
 
 bool mtmd_decode_use_non_causal(const mtmd_context * ctx, const mtmd_input_chunk * chunk) {
