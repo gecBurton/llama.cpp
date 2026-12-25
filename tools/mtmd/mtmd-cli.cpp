@@ -454,11 +454,25 @@ static std::string chat_add_and_format(mtmd_cli_context & ctx, common_chat_msg &
     return formatted;
 }
 
-static int eval_message(mtmd_cli_context & ctx, common_chat_msg & msg) {
+static int eval_message(mtmd_cli_context & ctx, common_chat_msg & msg, bool full_history = false) {
     inject_test_response_marker();
 
     bool add_bos = ctx.chat_history.empty();
-    auto formatted_chat = chat_add_and_format(ctx, msg);
+    std::string formatted_chat;
+    if (full_history) {
+        // some templates place the system turn after the media marker, so render both turns together
+        common_chat_templates_inputs inputs;
+        inputs.use_jinja = ctx.use_jinja;
+        inputs.add_bos = llama_vocab_get_add_bos(ctx.vocab);
+        inputs.add_eos = llama_vocab_get_add_eos(ctx.vocab);
+        inputs.messages = ctx.chat_history;
+        inputs.messages.push_back(msg);
+        inputs.add_generation_prompt = msg.role == "user";
+        formatted_chat = common_chat_templates_apply(ctx.tmpls.get(), inputs).prompt.str();
+        ctx.chat_history.push_back(msg);
+    } else {
+        formatted_chat = chat_add_and_format(ctx, msg);
+    }
     LOG_DBG("formatted_chat.prompt: %s\n", formatted_chat.c_str());
 
     if (g_is_interrupted) return 0;
@@ -672,9 +686,22 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
+#ifndef MTMD_SPIKE_WORD_TIMESTAMPS
+    if (std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr) {
+        LOG_ERR("MTMD_WORD_TIMESTAMPS requires a build with -DMTMD_SPIKE_WORD_TIMESTAMPS=ON\n");
+        return 1;
+    }
+#endif
+
     mtmd_helper_log_set(common_log_default_callback, nullptr);
 
-    if (params.mmproj.path.empty()) {
+#ifndef MTMD_SPIKE_WORD_TIMESTAMPS
+    if (std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr) {
+        LOG_ERR("MTMD_WORD_TIMESTAMPS requires a build with -DMTMD_SPIKE_WORD_TIMESTAMPS=ON\n");
+        return 1;
+    }
+#endif
+
         show_additional_info(argc, argv);
         LOG_ERR("ERR: Missing --mmproj argument\n");
         return 1;
@@ -736,7 +763,12 @@ int main(int argc, char ** argv) {
     LOG_WRN("WARN: This is an experimental CLI for testing multimodal capability.\n");
     LOG_WRN("      For normal use cases, please use the standard llama-cli\n");
 
-    if (eval_system_prompt_if_present()) {
+    if (is_single_turn && !params.system_prompt.empty()) {
+        common_chat_msg msg;
+        msg.role = "system";
+        msg.content = params.system_prompt;
+        ctx.chat_history.push_back(std::move(msg));
+    } else if (eval_system_prompt_if_present()) {
         return 1;
     }
 
@@ -758,7 +790,7 @@ int main(int argc, char ** argv) {
                 return 1; // error is already printed by libmtmd
             }
         }
-        if (eval_message(ctx, msg)) {
+        if (eval_message(ctx, msg, !params.system_prompt.empty())) {
             return 1;
         }
         if (!g_is_interrupted && generate_response(ctx, n_predict)) {

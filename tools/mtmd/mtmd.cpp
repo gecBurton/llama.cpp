@@ -613,7 +613,6 @@ mtmd_context_params mtmd_context_params_default() {
         /* media_marker      */ mtmd_default_marker(),
         /* flash_attn_type   */ LLAMA_FLASH_ATTN_TYPE_AUTO,
         /* warmup            */ true,
-        /* enable_word_timestamps */ false,
         /* image_min_tokens  */ -1,
         /* image_max_tokens  */ -1,
         /* cb_eval           */ nullptr,
@@ -621,6 +620,7 @@ mtmd_context_params mtmd_context_params_default() {
         /* batch_max_tokens  */ 1024,
         /* progress_callback */ nullptr,
         /* progress_callback_user_data */ nullptr,
+        /* enable_word_timestamps */ false,
     };
     return params;
 }
@@ -954,6 +954,7 @@ struct mtmd_context {
         model_params.image_min_tokens            = ctx_params.image_min_tokens;
         model_params.image_max_tokens            = ctx_params.image_max_tokens;
         model_params.no_alloc                    = no_alloc;
+        model_params.load_word_timestamps        = ctx_params.enable_word_timestamps;
         model_params.progress_callback           = ctx_params.progress_callback;
         model_params.progress_callback_user_data = ctx_params.progress_callback_user_data;
 
@@ -4988,11 +4989,6 @@ static int32_t mtmd_batch_encode_impl(mtmd_batch * batch) {
             LOG_ERR("%s: chunk is placeholder\n", __func__);
             return 1;
         }
-    }
-
-    if (batch->ctx->proj_type_a() == PROJECTOR_TYPE_COHERE_ASR_V2 && batch->ctx->ctx_a->enable_word_timestamps && batch->entries.size() != 1) {
-        LOG_ERR("%s: CTC word timestamps require exactly one audio chunk per batch, got %zu\n", __func__, batch->entries.size());
-        return 1;
     }
 
     if (batch->entries.size() == 1) {

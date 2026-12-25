@@ -3280,13 +3280,9 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         return false;
     }
 
-    if (model.proj_type == PROJECTOR_TYPE_COHERE_ASR_V2 && enable_word_timestamps) {
+    if (model.proj_type == PROJECTOR_TYPE_COHERE_ASR_V2 && enable_word_timestamps && imgs.entries.size() == 1) {
         if (params->output == nullptr) {
             LOG_ERR("%s: no output object for CTC logits\n", __func__);
-            return false;
-        }
-        if (imgs.entries.size() != 1) {
-            LOG_ERR("%s: CTC word timestamps require exactly one audio chunk, got %zu\n", __func__, imgs.entries.size());
             return false;
         }
         ggml_tensor * ctc_logits = ggml_graph_get_tensor(gf, "ctc_logits");

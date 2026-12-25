@@ -471,9 +471,15 @@ static std::vector<float> log_softmax(const float * logits, int64_t frames, int6
     for (int64_t t = 0; t < frames; ++t) {
         const float * row = logits + t * classes;
         const float maximum = *std::max_element(row, row + classes);
+        if (!std::isfinite(maximum)) {
+            throw std::invalid_argument("non-finite CTC logit maximum");
+        }
         double sum = 0.0;
         for (int64_t c = 0; c < classes; ++c) {
             sum += std::exp(static_cast<double>(row[c] - maximum));
+        }
+        if (!std::isfinite(sum) || sum <= 0.0) {
+            throw std::invalid_argument("invalid CTC logit normalization");
         }
         const float normalizer = static_cast<float>(std::log(sum));
         for (int64_t c = 0; c < classes; ++c) {

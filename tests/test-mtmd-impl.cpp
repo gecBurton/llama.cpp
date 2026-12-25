@@ -32,6 +32,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -1948,6 +1949,14 @@ MAKE_TEST(test_mtmd_ctc_align_english) {
     }
 }
 
+MAKE_TEST(test_mtmd_ctc_align_non_argmax_path) {
+    const auto words = test_ctc_align("oo", 3, {{0, 5}, {1, 5}, {2, 28}});
+    t.assert_equal(size_t(1), words.size());
+    if (words.size() == 1) {
+        test_ctc_check_word(t, words[0], "oo", 0.0, 0.24);
+    }
+}
+
 MAKE_TEST(test_mtmd_ctc_align_repeated_labels) {
     const auto words = test_ctc_align("oooo", 10, {{0, 28}, {1, 5}, {2, 28}, {3, 5}, {4, 28}, {5, 5}, {6, 28}, {7, 5}, {8, 28}, {9, 28}});
     t.assert_equal(size_t(1), words.size());
@@ -2006,6 +2015,27 @@ MAKE_TEST(test_mtmd_ctc_align_no_space_language) {
         test_ctc_check_word(t, words[5], "\u4e16", 0.48, 0.56);
         test_ctc_check_word(t, words[6], "\u754c", 0.56, 0.64);
     }
+}
+
+MAKE_TEST(test_mtmd_ctc_align_non_finite_logits) {
+    auto expect_invalid = [&](const std::vector<float> & logits) {
+        bool rejected = false;
+        try {
+            mtmd_align_word_timestamps("oo", "", nullptr, test_ctc_tokenizer_json(), logits.data(), 2, 29, 16);
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        t.assert_true(rejected);
+    };
+
+    for (const float value : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        std::vector<float> logits(2 * 29, -10.0f);
+        logits.back() = value;
+        expect_invalid(logits);
+    }
+    std::vector<float> all_inf(2 * 29, -10.0f);
+    std::fill(all_inf.end() - 29, all_inf.end(), -std::numeric_limits<float>::infinity());
+    expect_invalid(all_inf);
 }
 
 MAKE_TEST(test_mtmd_ctc_align_empty_and_errors) {
