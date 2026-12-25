@@ -686,22 +686,16 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
-#ifndef MTMD_SPIKE_WORD_TIMESTAMPS
-    if (std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr) {
-        LOG_ERR("MTMD_WORD_TIMESTAMPS requires a build with -DMTMD_SPIKE_WORD_TIMESTAMPS=ON\n");
-        return 1;
-    }
-#endif
-
     mtmd_helper_log_set(common_log_default_callback, nullptr);
 
 #ifndef MTMD_SPIKE_WORD_TIMESTAMPS
     if (std::getenv("MTMD_WORD_TIMESTAMPS") != nullptr) {
-        LOG_ERR("MTMD_WORD_TIMESTAMPS requires a build with -DMTMD_SPIKE_WORD_TIMESTAMPS=ON\n");
+        fprintf(stderr, "MTMD_WORD_TIMESTAMPS requires a build with -DMTMD_SPIKE_WORD_TIMESTAMPS=ON\n");
         return 1;
     }
 #endif
 
+    if (params.mmproj.path.empty()) {
         show_additional_info(argc, argv);
         LOG_ERR("ERR: Missing --mmproj argument\n");
         return 1;
