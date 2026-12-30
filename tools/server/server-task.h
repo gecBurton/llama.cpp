@@ -83,6 +83,7 @@ struct task_params {
     bool cache_prompt    = true; // remember the prompt to avoid reprocessing all prompt
     bool return_tokens   = false;
     bool return_progress = false;
+    bool word_timestamps = false;
 
     int32_t sse_ping_interval = 30; // seconds between SSE comment pings while the stream stays silent, -1 disables
 
@@ -262,6 +263,7 @@ struct server_task {
 
     // used by SERVER_TASK_TYPE_TTS
     mtmd_helper::gen_audio::inp tts_inp;
+
 
     server_task() = default;
 
@@ -460,6 +462,13 @@ struct server_task_result_cmpl_final : server_task_result {
     std::string oai_resp_id;
     std::string oai_resp_reasoning_id;
     std::string oai_resp_message_id;
+
+    std::vector<float> ctc_logits;
+    int32_t ctc_n_rows = 0;
+    int32_t ctc_n_cols = 0;
+    int32_t ctc_n_frames = 0;
+    std::string alignment_tokenizer_json;
+    const llama_vocab * vocab = nullptr;
 
     virtual bool is_stop() override {
         return true; // in stream mode, final responses are considered stop

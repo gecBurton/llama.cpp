@@ -39,6 +39,10 @@ std::vector<std::unique_ptr<field>> make_llama_cmpl_schema(const common_params &
     add((new field_bool("return_progress", params.return_progress))
         ->set_desc("Include prompt processing progress events in stream mode"));
 
+    add((new field_bool("word_timestamps", params.word_timestamps))
+        ->set_desc("Enable word-level timestamps in the response (requires compatible model)"));
+
+
     add((new field_num("sse_ping_interval", params.sse_ping_interval))
         ->set_hard_limits(-1, INT32_MAX)
         ->set_desc("Interval in seconds between SSE comment pings emitted while the stream stays silent, -1 disables pings"));
@@ -660,7 +664,8 @@ void field_bool::eval(field_eval_context & ctx, const json & data) {
                 if (custom_handler) {
                     custom_handler(ctx, data);
                 } else {
-                    val = data.at(n).get<bool>();
+                    const auto & val_json = data.at(n);
+                    val = val_json.is_string() ? val_json.get<std::string>() == "true" : val_json.get<bool>();
                 }
             });
             return;

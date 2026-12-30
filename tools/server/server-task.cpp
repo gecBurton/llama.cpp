@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <sstream>
+#include <mtmd-timestamps.h>
 
 //
 // task_params
@@ -789,6 +790,7 @@ json server_task_result_cmpl_final::to_json_oaicompat_resp_stream() {
     return server_sent_events;
 }
 
+
 json server_task_result_cmpl_final::to_json_oaicompat_asr() {
     json event = json {
         {"type",  "transcript.text.done"},
@@ -801,6 +803,24 @@ json server_task_result_cmpl_final::to_json_oaicompat_asr() {
             {"input_tokens_details", json { {"cached_tokens", n_prompt_tokens_cache} }},
         }},
     };
+    if (ctc_n_rows > 0 && !alignment_tokenizer_json.empty() && vocab) {
+        // language empty for auto-detection (space-delimited or CJK via decoder vocab fallback)
+        auto words = mtmd_align_word_timestamps(
+            string_lstrip_space(oaicompat_msg.content),
+            "",
+            vocab,
+            alignment_tokenizer_json,
+            ctc_logits.data(), ctc_n_rows, ctc_n_cols, ctc_n_frames);
+        json words_json = json::array();
+        for (const auto & w : words) {
+            words_json.push_back({
+                {"word", w.text},
+                {"start", w.start_s},
+                {"end", w.end_s},
+            });
+        }
+        event["words"] = std::move(words_json);
+    }
     return event;
 }
 

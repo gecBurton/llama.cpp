@@ -22,6 +22,7 @@
 #include "sampling.h"
 #include "speculative.h"
 #include "mtmd.h"
+#include "mtmd-timestamps.h"
 #include "mtmd-helper.h"
 #include "base64.hpp"
 
@@ -35,6 +36,7 @@
 #include <random>
 #include <utility>
 #include <fstream>
+
 
 // fix problem with std::min and std::max
 #if defined(_WIN32)
@@ -155,6 +157,11 @@ struct server_mbatch {
     std::shared_ptr<mtmd_batch> batch;
     size_t first = 0;
     size_t last = 0;
+    std::vector<float> ctc_logits;
+    int32_t ctc_n_rows = 0;
+    int32_t ctc_n_cols = 0;
+    int32_t ctc_n_frames = 0;
+    std::string alignment_tokenizer_json;
 
     bool contains(size_t idx) const {
         return batch && first <= idx && idx <= last;
@@ -1061,7 +1068,26 @@ static int encode_mtmd_chunk(const server_slot & slot, server_mbatch & cache, si
         return -1;
     }
 
-    cache = { std::move(mbatch), idx, idx_cur };
+    if (slot.task->params.word_timestamps && mctx) {
+        const auto & chunk_ptr = input_tokens.find_chunk(idx);
+        const auto & output =  mtmd_batch_get_output_ctc(mbatch.get(), chunk_ptr.get());
+        SRV_INF("CTC output: n_rows=%d, n_cols=%d, n_frames=%d, data_size=%zu\n",
+                output ? output->n_rows : -1,
+                output ? output->n_cols : -1,
+                output ? output->n_frames_input : -1,
+                output ? output->data.size() : 0);
+        if (output && output->n_rows > 0) {
+            cache.ctc_logits = output->data;
+            cache.ctc_n_rows = output->n_rows;
+            cache.ctc_n_cols = output->n_cols;
+            cache.ctc_n_frames = output->n_frames_input;
+            cache.alignment_tokenizer_json = mtmd_get_alignment_tokenizer_json(slot.mctx);
+        }
+    }
+
+    cache.batch = std::move(mbatch);
+    cache.first = idx;
+    cache.last = idx_cur;
     return 0;
 }
 
@@ -1385,6 +1411,7 @@ private:
             // progress callback
             mparams.progress_callback           = load_progress_callback;
             mparams.progress_callback_user_data = &load_progress_mmproj;
+            mparams.enable_word_timestamps = params_base.word_timestamps;
         }
 
         // get the memory usage of mmproj, also used to check image_max_tokens against n_ubatch
@@ -2739,6 +2766,16 @@ private:
         }
 
         res->generation_params = slot.task->params; // copy the parameters
+
+        if (slot.mbatch.ctc_n_rows > 0) {
+            res->ctc_logits = std::move(slot.mbatch.ctc_logits);
+            res->ctc_n_rows = slot.mbatch.ctc_n_rows;
+            res->ctc_n_cols = slot.mbatch.ctc_n_cols;
+            res->ctc_n_frames = slot.mbatch.ctc_n_frames;
+            res->alignment_tokenizer_json = std::move(slot.mbatch.alignment_tokenizer_json);
+        }
+
+        res->vocab = vocab;
 
         queue_results.send(std::move(res));
     }
